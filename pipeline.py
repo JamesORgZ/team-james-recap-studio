@@ -92,7 +92,11 @@ def _add_nvidia_dll_dirs():
     for pkg in ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_runtime", "nvidia.cufft"):
         try:
             m = importlib.import_module(pkg)
-            base = os.path.dirname(m.__file__)
+            # nvidia-* တွေက namespace package - __file__ က None ဖြစ်တတ်လို့ __path__ သုံးတယ်
+            if getattr(m, "__file__", None):
+                base = os.path.dirname(m.__file__)
+            else:
+                base = list(m.__path__)[0]
             for sub in ("bin", "lib"):
                 d = os.path.join(base, sub)
                 if os.path.isdir(d):
