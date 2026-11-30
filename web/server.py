@@ -30,8 +30,10 @@ def _duration(path):
 
 
 def _media_url(path):
+    # /stream/ + extension-less URL: IDM လို download manager တွေက .mp4 URL ကို
+    # လုယူ download လုပ်တတ်လို့ browser ကို တိုက်ရိုက် play ခိုင်းတဲ့ ပုံစံ
     rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
-    return "/media/" + rel
+    return "/stream/" + rel
 
 
 class H(BaseHTTPRequestHandler):
@@ -68,8 +70,8 @@ class H(BaseHTTPRequestHandler):
             if p and os.path.isfile(p):
                 return self._serve_file(p)
             return self._json({"error": "sticker not found"}, 404)
-        if u.path.startswith("/media/"):
-            rel = u.path[len("/media/"):]
+        if u.path.startswith("/media/") or u.path.startswith("/stream/"):
+            rel = u.path.split("/", 2)[2]
             p = os.path.normpath(os.path.join(ROOT, rel))
             if p.startswith(ROOT) and os.path.isfile(p):
                 return self._serve_file(p)
@@ -92,6 +94,7 @@ class H(BaseHTTPRequestHandler):
                 start, end = 0, size - 1
             end = min(end, size - 1)
             self.send_response(206)
+            self.send_header("Content-Disposition", "inline")
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.send_header("Accept-Ranges", "bytes")
@@ -102,6 +105,7 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(f.read(end - start + 1))
             return
         self.send_response(200)
+        self.send_header("Content-Disposition", "inline")
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(size))
