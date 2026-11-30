@@ -66,15 +66,21 @@ def ensure_whisper_gpu():
     """Whisper GPU အတွက် nvidia-cublas/cudnn pip package တွေ မရှိရင် တစ်ခါ သွင်းတယ်။
     မအောင်မြင်ရင်/ကြာရင် ပြဿနာ မရှိဘူး - pipeline က CPU နဲ့ အလိုအလျောက် လုပ်တယ်။"""
     marker = os.path.join(HERE, "tools", ".whisper_gpu_done")
-    if os.path.isfile(marker):
-        return True
     try:
         import nvidia.cublas  # noqa: F401
-        os.makedirs(os.path.dirname(marker), exist_ok=True)
-        open(marker, "w").close()
+        import nvidia.cudnn  # noqa: F401
+        if not os.path.isfile(marker):
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            open(marker, "w").close()
         return True
     except Exception:
-        pass
+        # marker အဟောင်း ရှိပြီး import မရရင် marker ကို မယုံဘူး - ဖျက်ပြီး ပြန် သွင်းမယ်
+        if os.path.isfile(marker):
+            try:
+                os.remove(marker)
+            except Exception:
+                pass
+            print("[tools] stale GPU marker found but libraries missing - reinstalling")
     if sys.platform != "win32":
         return False
     try:
