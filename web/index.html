@@ -60,7 +60,7 @@
   <h1>🎬 Team James Recap Studio</h1>
   <input id="url" placeholder="Video link (Bilibili/YouTube/TikTok)" style="flex:1;min-width:200px">
   <button id="loadBtn">📥 Load</button>
-  <label style="cursor:pointer">📁 ဖိုင် တင် <input id="file" type="file" accept="video/*" style="display:none"></label>
+  <label class="filebtn" style="cursor:pointer;background:var(--gold);color:#111;font-weight:700;border-radius:8px;padding:7px 14px">📁 ဖိုင် တင် (ကိုယ့် video) <input id="file" type="file" accept="video/*" style="display:none"></label>
   <select id="mode">
     <option value="real_recap">Real Recap</option>
     <option value="full_story">Full Story</option>
@@ -206,10 +206,15 @@ async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'C
   const j=await r.json(); if(!r.ok) throw new Error(j.error||'error'); return j}
 $('#loadBtn').onclick=async()=>{try{status('Download လုပ်နေတယ်...');
   const j=await post('/api/load',{url:$('#url').value}); setVideo(j); status('Load ပြီးပြီ ✅')}catch(e){status('မအောင်မြင်: '+e.message)}};
-$('#file').onchange=async e=>{const f=e.target.files[0]; if(!f) return; status('တင်နေတယ်...');
+async function uploadFile(f){if(!f) return; status('ဖိုင် တင်နေတယ်: '+f.name+' ...');
   const r=await fetch('/api/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
   const j=await r.json(); if(!r.ok) return status('မအောင်မြင်: '+j.error);
-  setVideo(j); status('ဖိုင် load ပြီးပြီ ✅')};
+  setVideo(j); status('ဖိုင် load ပြီးပြီ ✅ '+f.name+' ('+Math.round(j.duration)+' စက္ကန့်) — အခု ပြင်လို့ ရပြီ')}
+$('#file').onchange=e=>uploadFile(e.target.files[0]);
+stage.addEventListener('dragover',e=>{e.preventDefault(); stage.style.outline='3px dashed var(--gold)'});
+stage.addEventListener('dragleave',()=>stage.style.outline='');
+stage.addEventListener('drop',e=>{e.preventDefault(); stage.style.outline='';
+  uploadFile(e.dataTransfer.files[0])});
 function setVideo(j){vid.src=j.video; applyVideoFx(); updSubSize()}
 $('#musicFile').onchange=async e=>{const f=e.target.files[0]; if(!f) return;
   await fetch('/api/music?name='+encodeURIComponent(f.name),{method:'POST',body:f}); status('Music တင်ပြီးပြီ ✅')};
