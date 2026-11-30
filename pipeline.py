@@ -1,0 +1,215 @@
+# -*- coding: utf-8 -*-
+"""
+TeamAlpha Recap Studio - Auto Pipeline (V2)
+Stage A (အခု): Link/File -> download -> Whisper transcribe -> Gemini script (mode အလိုက်)
+              -> segments.json (အသံ + SRT ရဲ့ single source of truth)
+Stage B (နောက်): segments -> PC worker VoxCPM2 အသံ (voice_id အလိုက်) -> sync_voice ဆက်
+Stage C (နောက်): editor_core render -> MP4 + SRT
+
+Env: GEMINI_API_KEYS=key1,key2,...  (.env သို့မဟုတ် environment)
+CLI:
+  python pipeline.py "https://www.bilibili.com/video/BV..." --mode real_recap --out work/job1
+  python pipeline.py movie.mp4 --mode smart_dubbing --out work/job2
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import modes as modes_mod  # noqa: E402
+
+GEMINI_URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
+              "{model}:generateContent")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+
+
+DEAD_CODES = {400, 402, 403, 404}     # ဒီ key အတွက် အမြဲ မရ (access မရှိ/credit ကုန်/model မရ)
+QUOTA_CODES = {429, 500, 502, 503}    # ခဏ မရ (quota/overload) - ဒီ call ပဲ ကျော်
+_dead_key_idx = set()                  # ဒီ run အတွင်း dead လို့ မှတ်ထားတဲ့ key နံပါတ်တွေ
+
+
+def load_keys():
+    """Key အများကြီး စုနည်း ၂ မျိုး (ပေါင်းပြီး ထပ်နေတာ ဖယ်တယ်):
+    1) .env ထဲမှာ GEMINI_API_KEYS=key1,key2,key3,...
+    2) Studio folder ထဲမှာ gemini_keys.txt ဖိုင် - တစ်ကြောင်း key တစ်ခု
+       (# နဲ့ စတဲ့ ကြောင်း, အလွတ် ကြောင်း ကျော်တယ်)
+    """
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except Exception:
+        pass
+    keys = []
+    raw = os.environ.get("GEMINI_API_KEYS", "") or ""
+    keys += [k.strip() for k in raw.split(",") if k.strip()]
+    single = (os.environ.get("GEMINI_API_KEY", "") or "").strip()
+    if single:
+        keys.append(single)
+    keys_file = os.environ.get("GEMINI_KEYS_FILE") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gemini_keys.txt")
+    if os.path.isfile(keys_file):
+        with open(keys_file, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    keys.append(line)
+    seen, out = set(), []
+    for k in keys:
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+def step_download(source, work_dir):
+    """URL ဆိုရင် yt-dlp နဲ့ ဆွဲတယ်, ဖိုင် ဆိုရင် ကူးထည့်တယ်။ video path ပြန်ပေးတယ်။"""
+    os.makedirs(work_dir, exist_ok=True)
+    if os.path.isfile(source):
+        dest = os.path.join(work_dir, "source" + os.path.splitext(source)[1])
+        if os.path.abspath(source) != os.path.abspath(dest):
+            import shutil
+            shutil.copyfile(source, dest)
+        return dest
+    out_tmpl = os.path.join(work_dir, "source.%(ext)s")
+    cmd = ["yt-dlp", "-f", "bv*+ba/b", "--merge-output-format", "mp4",
+           "-o", out_tmpl, source]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("yt-dlp download failed:\n" + (r.stderr or "")[-800:])
+    for f in os.listdir(work_dir):
+        if f.startswith("source."):
+            return os.path.join(work_dir, f)
+    raise RuntimeError("download ပြီးပေမယ့် ဖိုင် မတွေ့ပါ")
+
+
+def step_transcribe(video_path, model_size="small"):
+    """faster-whisper နဲ့ မူရင်း စကား segments [{start,end,text}] ထုတ်တယ်။"""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        raise RuntimeError(
+            "faster-whisper မသွင်းရသေးပါ - recap bot ရဲ့ install_whisper.bat နဲ့ "
+            "သွင်းပါ (av==18.1.0 pin ပါပြီး), သို့မဟုတ် pip install faster-whisper")
+    try:
+        model = WhisperModel(model_size, device="cuda", compute_type="float16")
+    except Exception:
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+    segments, _info = model.transcribe(video_path, vad_filter=True)
+    return [{"start": round(s.start, 2), "end": round(s.end, 2),
+             "text": s.text.strip()} for s in segments if s.text.strip()]
+
+
+class GeminiKeyError(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(f"HTTP {code}")
+
+
+def _call_gemini(key, prompt):
+    import requests
+    r = requests.post(GEMINI_URL.format(model=MODEL),
+                      params={"key": key},
+                      json={"contents": [{"parts": [{"text": prompt}]}],
+                            "generationConfig": {"temperature": 0.7,
+                                                 "maxOutputTokens": 8192}},
+                      timeout=120)
+    if r.status_code != 200:
+        raise GeminiKeyError(r.status_code)
+    data = r.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def call_gemini_rotating(prompt, keys):
+    """Key တစ်ခုပြီး တစ်ခု လှည့်သုံးတယ်:
+    dead (400/402/403/404) -> ဒီ run တစ်လျှောက် ကျော်, quota (429/5xx) -> ဒီ call ပဲ ကျော်။
+    အောင်မြင်ရင် (အထွက် စာ, သုံးလိုက်တဲ့ key နံပါတ်, စမ်းခဲ့တဲ့ အရေအတွက်) ပြန်ပေးတယ်။
+    Key တန်ဖိုးကို ဘယ်တော့မှ print မလုပ်ဘူး - နံပါတ် ပဲ ပြတယ်။
+    """
+    tried = 0
+    last_err = None
+    for idx, key in enumerate(keys, 1):
+        if idx in _dead_key_idx:
+            continue
+        tried += 1
+        try:
+            text = _call_gemini(key, prompt)
+            print(f"      Gemini OK: key #{idx} (စမ်းခဲ့တာ {tried} ခု, "
+                  f"dead မှတ်ထားတာ {len(_dead_key_idx)} ခု)")
+            return text, idx, tried
+        except GeminiKeyError as e:
+            last_err = e
+            if e.code in DEAD_CODES:
+                _dead_key_idx.add(idx)
+                print(f"      key #{idx}: HTTP {e.code} - dead, ကျော်မယ်")
+            else:
+                print(f"      key #{idx}: HTTP {e.code} - quota/overload, နောက် key")
+            continue
+        except Exception as e:
+            last_err = e
+            print(f"      key #{idx}: {type(e).__name__} - နောက် key")
+            continue
+    raise RuntimeError(
+        f"Gemini key {len(keys)} ခုလုံး မအောင်မြင်ပါ (နောက်ဆုံး error: {last_err}). "
+        "key အသစ်တွေ gemini_keys.txt ထဲ ထပ်ထည့်ပါ သို့မဟုတ် ကိုယ်ပိုင် AI Studio key သုံးပါ")
+
+
+def _parse_segments(text):
+    m = re.search(r"\[.*\]", text, re.S)
+    if not m:
+        raise RuntimeError("Gemini အထွက်ထဲမှာ JSON segments မတွေ့ပါ")
+    return json.loads(m.group(0))
+
+
+def step_script(transcript_segments, mode_key, keys=None):
+    """Timed transcript + mode prompt -> Myanmar segments (validated)."""
+    keys = keys if keys is not None else load_keys()
+    if not keys:
+        raise RuntimeError("GEMINI_API_KEYS မရှိပါ - .env ထဲမှာ ထည့်ပါ "
+                           "(အလုပ်လုပ်တဲ့ key 13 ခုကို comma ခြား၍)")
+    timed = "\n".join(
+        f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in transcript_segments)
+    prompt = modes_mod.build_gemini_prompt(mode_key, timed[:14000])
+    raw, _used_idx, _tried = call_gemini_rotating(prompt, keys)
+    segs = _parse_segments(raw)
+    for s in segs:
+        s.setdefault("type", modes_mod.MODES[mode_key]["segment_types"][0])
+        s.setdefault("speaker", None)
+        s.setdefault("gender", None)
+        s["voice_id"] = modes_mod.assign_voice_id(s, mode_key)
+    errors, warnings = modes_mod.validate_segments(segs, mode_key)
+    if errors:
+        raise RuntimeError("Segments စစ်ဆေးမှု မအောင်: " + "; ".join(errors))
+    return segs, warnings
+
+
+def run(source, mode_key, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    print(f"[1/3] Download/import: {source}")
+    video = step_download(source, out_dir)
+    print(f"      -> {video}")
+    print("[2/3] Whisper transcribe...")
+    tsegs = step_transcribe(video)
+    with open(os.path.join(out_dir, "transcript.json"), "w", encoding="utf-8") as f:
+        json.dump(tsegs, f, ensure_ascii=False, indent=2)
+    print(f"      -> {len(tsegs)} transcript segments")
+    print(f"[3/3] Gemini script (mode={mode_key})...")
+    segs, warnings = step_script(tsegs, mode_key)
+    out_json = os.path.join(out_dir, "segments.json")
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(segs, f, ensure_ascii=False, indent=2)
+    print(f"      -> {len(segs)} script segments, saved: {out_json}")
+    for w in warnings:
+        print("[WARN]", w)
+    return out_json
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description="Recap Studio auto pipeline (Stage A)")
+    p.add_argument("source", help="video URL သို့မဟုတ် local file")
+    p.add_argument("--mode", default="real_recap", choices=list(modes_mod.MODES))
+    p.add_argument("--out", default="work/job1")
+    a = p.parse_args()
+    run(a.source, a.mode, a.out)
