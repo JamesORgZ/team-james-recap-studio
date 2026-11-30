@@ -83,10 +83,15 @@ def ensure_whisper_gpu():
         r = subprocess.run([sys.executable, "-m", "pip", "install", "-q",
                             "nvidia-cublas-cu12", "nvidia-cudnn-cu12"],
                            capture_output=True, text=True, timeout=1200)
-        os.makedirs(os.path.dirname(marker), exist_ok=True)
-        open(marker, "w").close()
-        print("[tools] Whisper GPU libraries installed" if r.returncode == 0
-              else "[tools] Whisper GPU install failed - CPU mode will be used")
+        if r.returncode == 0:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            open(marker, "w").close()
+            print("[tools] Whisper GPU libraries installed - "
+                  "restart Studio so Whisper uses GPU (cuda)")
+        else:
+            # marker မရေးဘူး - နောက် start မှာ ပြန် စမ်းမယ်
+            print("[tools] Whisper GPU install failed - will retry next start; "
+                  "CPU mode for now")
         return r.returncode == 0
     except Exception as e:
         print(f"[tools] Whisper GPU install skipped: {e}")
