@@ -37,7 +37,7 @@ def _worker_python():
         return None
 
 
-def make_voice(segments, work_dir, voices_dir=None):
+def make_voice(segments, work_dir, voices_dir=None, progress_cb=None):
     """segments (voice_file မပါသေး) -> (voice_full.wav, recap.srt, warnings)"""
     voices_dir = voices_dir or os.path.join(HERE, "voices")
     seg_dir = os.path.join(work_dir, "seg_wavs")
@@ -55,11 +55,24 @@ def make_voice(segments, work_dir, voices_dir=None):
     with open(seg_json, "w", encoding="utf-8") as f:
         json.dump(segments, f, ensure_ascii=False, indent=2)
     print(f"[voice] worker python: {py}")
-    r = subprocess.run([py, worker, seg_json, voices_dir, seg_dir],
-                       capture_output=True, text=True)
-    print(r.stdout[-3000:] if r.stdout else "")
-    if r.returncode != 0:
-        raise RuntimeError("VoxCPM2 worker မအောင်မြင်ပါ:\n" + (r.stderr or r.stdout)[-1200:])
+    proc = subprocess.Popen([py, worker, seg_json, voices_dir, seg_dir],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace")
+    tail = []
+    for line in proc.stdout:
+        tail.append(line)
+        tail = tail[-40:]
+        line = line.strip()
+        if line.startswith("PROGRESS ") and progress_cb:
+            try:
+                done, total = line.split()[1].split("/")
+                progress_cb(int(done), int(total))
+            except Exception:
+                pass
+    proc.wait()
+    print("".join(tail)[-3000:])
+    if proc.returncode != 0:
+        raise RuntimeError("VoxCPM2 worker မအောင်မြင်ပါ:\n" + "".join(tail)[-1200:])
 
     for i, seg in enumerate(segments):
         seg["voice_file"] = os.path.join(seg_dir, f"seg_{i:03d}.wav")

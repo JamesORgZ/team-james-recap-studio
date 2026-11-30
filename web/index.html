@@ -86,6 +86,10 @@
     </div>
     <audio id="voiceAudio" controls style="width:100%;margin-top:6px;display:none"></audio>
     <div id="status">Video link ထည့် (သို့) ဖိုင် တင်ပြီး Load လုပ်ပါ။ ပြင်သမျှ stage ပေါ်မှာ ချက်ချင်း ပေါ်ပါတယ်။</div>
+    <div id="progWrap" style="display:none;margin:6px 0;background:#0c1a14;border:1px solid #1d3329;border-radius:8px;height:22px;position:relative;overflow:hidden">
+      <div id="progBar" style="height:100%;width:0%;background:linear-gradient(90deg,#1f8f57,#ffc400);transition:width .4s"></div>
+      <div id="progTxt" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:#eafff3;font-weight:700"></div>
+    </div>
     <h3 style="margin:10px 0 4px">Script Segments (နှိပ်ရင် အဲဒီ နေရာ သွားမယ် · စာသား ပြင်လို့ ရ)</h3>
     <div id="segs"></div>
   </div>
@@ -195,6 +199,21 @@ const CSSF={none:'',vivid:'saturate(1.35) contrast(1.08)',cinematic:'contrast(1.
   vintage:'sepia(0.35) saturate(0.75) contrast(1.05)'};
 const COLORS={white:'#ffffff',yellow:'#ffe135',green:'#37e08b',pink:'#ff7ad9',cyan:'#4de8ff',orange:'#ffa53a',red:'#ff5252'};
 function status(t){$('#status').textContent=t}
+let _poll=null;
+function startProgress(){
+  const w=$('#progWrap'); w.style.display='block';
+  $('#progBar').style.width='0%'; $('#progTxt').textContent='0%';
+  clearInterval(_poll);
+  _poll=setInterval(async()=>{try{const r=await fetch('/api/progress'); const j=await r.json();
+    $('#progBar').style.width=j.pct+'%';
+    $('#progTxt').textContent=j.pct+'%  ·  '+(j.msg||'');
+    if(j.msg) status(j.msg+' — '+j.pct+'%');}catch(e){}}, 700);
+}
+function stopProgress(ok){
+  clearInterval(_poll);
+  if(ok){$('#progBar').style.width='100%'; $('#progTxt').textContent='100% ✅';}
+  setTimeout(()=>{$('#progWrap').style.display='none'}, ok?2500:0);
+}
 function fmt(t){t=Math.max(0,t|0);return (t/60|0)+':'+String(t%60).padStart(2,'0')}
 function applyVideoFx(){vid.style.filter=CSSF[S.filter]||'';
   vid.style.transform=`scale(${S.zoom/100}) scaleX(${S.flip?-1:1})`}
@@ -257,12 +276,12 @@ function updSub(){const s=curSeg(); $('#subOv').querySelector('span').textConten
   $$('.seg').forEach((el,i)=>el.classList.toggle('act',S.segments[i]===s))}
 
 /* ---------- segments ---------- */
-$('#scriptBtn').onclick=async()=>{try{status('Whisper + Gemini script ထုတ်နေတယ် (နည်းနည်း ကြာမယ်)...');
-  const j=await post('/api/script',{mode:$('#mode').value}); S.segments=j.segments; drawSegs();
-  status('Script ပြီးပြီ ✅ segment '+j.segments.length+' ခု'+(j.warnings&&j.warnings.length?'\n'+j.warnings.join('\n'):''))}catch(e){status('မအောင်မြင်: '+e.message)}};
-$('#voiceBtn').onclick=async()=>{try{status('VoxCPM2 အသံ ထုတ်နေတယ်...');
-  const j=await post('/api/voice',{segments:S.segments}); const a=$('#voiceAudio');
-  a.src=j.audio; a.style.display='block'; status('အသံ ပြီးပြီ ✅ နားထောင်ကြည့်ပါ')}catch(e){status('မအောင်မြင်: '+e.message)}};
+$('#scriptBtn').onclick=async()=>{try{status('Whisper + Gemini script ထုတ်နေတယ် (နည်းနည်း ကြာမယ်)...'); startProgress();
+  const j=await post('/api/script',{mode:$('#mode').value}); S.segments=j.segments; drawSegs(); stopProgress(true);
+  status('Script ပြီးပြီ ✅ segment '+j.segments.length+' ခု'+(j.warnings&&j.warnings.length?'\n'+j.warnings.join('\n'):''))}catch(e){stopProgress(false); status('မအောင်မြင်: '+e.message)}};
+$('#voiceBtn').onclick=async()=>{try{status('VoxCPM2 အသံ ထုတ်နေတယ်...'); startProgress();
+  const j=await post('/api/voice',{segments:S.segments}); const a=$('#voiceAudio'); stopProgress(true);
+  a.src=j.audio; a.style.display='block'; status('အသံ ပြီးပြီ ✅ နားထောင်ကြည့်ပါ')}catch(e){stopProgress(false); status('မအောင်မြင်: '+e.message)}};
 function drawSegs(){const box=$('#segs'); box.innerHTML='';
   S.segments.forEach((s,i)=>{const d=document.createElement('div'); d.className='seg';
     d.innerHTML=`<span class="tm">${fmt(s.start)}-${fmt(s.end)}</span>`;

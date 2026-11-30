@@ -105,7 +105,7 @@ def _add_nvidia_dll_dirs():
             continue
 
 
-def step_transcribe(video_path, model_size="small"):
+def step_transcribe(video_path, model_size="small", progress_cb=None):
     """faster-whisper နဲ့ မူရင်း စကား segments [{start,end,text}] ထုတ်တယ်။
     GPU (cuda) အရင် စမ်းတယ် - cublas စတဲ့ error တစ်ခုခု တက်ရင် CPU int8 နဲ့
     အလိုအလျောက် ပြန် လုပ်တယ် (crash မဖြစ်ဘူး)။"""
@@ -119,10 +119,18 @@ def step_transcribe(video_path, model_size="small"):
 
     def _run(device, ctype):
         model = WhisperModel(model_size, device=device, compute_type=ctype)
-        segments, _info = model.transcribe(video_path, vad_filter=True)
+        segments, info = model.transcribe(video_path, vad_filter=True)
+        total = getattr(info, "duration", 0) or 0
+        out = []
         # generator ကို ဒီထဲမှာပဲ အပြည့် ဖတ်တယ် - error က ဒီမှာ တက်တတ်လို့
-        return [{"start": round(s.start, 2), "end": round(s.end, 2),
-                 "text": s.text.strip()} for s in segments if s.text.strip()]
+        for s in segments:
+            if s.text.strip():
+                out.append({"start": round(s.start, 2), "end": round(s.end, 2),
+                            "text": s.text.strip()})
+            if progress_cb and total:
+                progress_cb(min(99, int(s.end / total * 100)),
+                            f"Whisper စကား→စာသား ({device})")
+        return out
 
     try:
         return _run("cuda", "float16")

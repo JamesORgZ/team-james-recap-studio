@@ -47,6 +47,7 @@ def main():
 
     missing = []
     for i, seg in enumerate(segments):
+        print(f"PROGRESS {i}/{len(segments)}", flush=True)
         vid = seg.get("voice_id", "narrator")
         ref = find_ref(voices_dir, vid)
         if not ref:

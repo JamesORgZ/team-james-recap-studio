@@ -19,7 +19,12 @@ OUT = os.path.join(ROOT, "outputs")
 os.makedirs(WORK, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)
 
-STATE = {"source": None, "voice": None, "srt": None, "music": None, "segments": []}
+STATE = {"source": None, "voice": None, "srt": None, "music": None, "segments": [],
+         "progress": {"pct": 0, "msg": ""}}
+
+
+def set_progress(pct, msg):
+    STATE["progress"] = {"pct": int(pct), "msg": msg}
 
 import studio_core  # noqa: E402
 import wysiwyg_render  # noqa: E402
@@ -54,6 +59,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/api/progress":
+            return self._json(STATE["progress"])
         if u.path == "/":
             p = os.path.join(HERE, "index.html")
             data = open(p, "rb").read()
@@ -164,9 +171,14 @@ class H(BaseHTTPRequestHandler):
                 data = self._read_json()
                 if not STATE["source"]:
                     return self._json({"error": "video အရင် load လုပ်ပါ"}, 400)
-                tsegs = pipeline.step_transcribe(STATE["source"])
+                set_progress(1, "Whisper စတင်နေတယ်...")
+                tsegs = pipeline.step_transcribe(
+                    STATE["source"],
+                    progress_cb=lambda p, m: set_progress(int(p * 0.85), m))
+                set_progress(90, "Gemini script ရေးနေတယ် (key rotation)...")
                 segs, warns = pipeline.step_script(tsegs, data.get("mode", "real_recap"))
                 STATE["segments"] = segs
+                set_progress(100, "Script ရပြီ ✅")
                 return self._json({"ok": True, "segments": segs, "warnings": warns})
             if u.path == "/api/voice":
                 import voice_gen
@@ -175,8 +187,13 @@ class H(BaseHTTPRequestHandler):
                 if not segs:
                     return self._json({"error": "script အရင် ထုတ်ပါ"}, 400)
                 STATE["segments"] = segs
-                vw, srt, warns = voice_gen.make_voice(segs, WORK)
+                set_progress(1, "အသံ စထုတ်နေတယ် (VoxCPM2 model load)...")
+                vw, srt, warns = voice_gen.make_voice(
+                    segs, WORK,
+                    progress_cb=lambda d, t: set_progress(
+                        int(d / max(t, 1) * 95), f"အသံ ထုတ်နေတယ်: segment {d}/{t}"))
                 STATE.update(voice=vw, srt=srt)
+                set_progress(100, "အသံ ရပြီ ✅")
                 return self._json({"ok": True, "audio": _media_url(vw),
                                    "warnings": warns})
             if u.path == "/api/export":
