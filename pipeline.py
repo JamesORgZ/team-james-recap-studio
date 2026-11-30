@@ -154,7 +154,7 @@ def _call_gemini(key, prompt):
     r = requests.post(GEMINI_URL.format(model=MODEL),
                       params={"key": key},
                       json={"contents": [{"parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": 0.7,
+                            "generationConfig": {"temperature": 0.4,
                                                  "maxOutputTokens": 8192}},
                       timeout=120)
     if r.status_code != 200:
@@ -199,31 +199,84 @@ def call_gemini_rotating(prompt, keys):
 
 def _parse_segments(text):
     m = re.search(r"\[.*\]", text, re.S)
-    if not m:
-        raise RuntimeError("Gemini အထွက်ထဲမှာ JSON segments မတွေ့ပါ")
-    return json.loads(m.group(0))
+    if m:
+        try:
+            return json.loads(m.group(0))
+        except Exception:
+            pass
+    # အထွက် token ပြည့်ပြီး JSON အလယ်မှာ ပြတ်သွားရင် နောက်ဆုံး ပြည့်စုံတဲ့
+    # object အထိ ဖြတ်ပြီး array ပိတ်ပြီး ကယ်တယ်
+    start = text.find("[")
+    if start >= 0:
+        last_obj = text.rfind("}")
+        if last_obj > start:
+            try:
+                return json.loads(text[start:last_obj + 1] + "]")
+            except Exception:
+                pass
+    raise RuntimeError("Gemini အထွက်ထဲမှာ JSON segments မတွေ့ပါ")
 
 
-def step_script(transcript_segments, mode_key, keys=None):
-    """Timed transcript + mode prompt -> Myanmar segments (validated)."""
+def _save_raw(text):
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "work")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "gemini_raw.txt"), "a", encoding="utf-8") as f:
+            f.write("\n=====\n" + (text or "")[:8000])
+    except Exception:
+        pass
+
+
+def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
+    """Timed transcript + mode prompt -> Myanmar segments (validated).
+    ရှည်တဲ့ video အတွက် transcript ကို အပိုင်းလိုက် ခွဲပို့တယ် (အရင် က
+    ပထမ 14000 လုံးပဲ ပို့တာ - အခု အပြည့် ရတယ်), အပိုင်း တစ်ခု parse ကျရင်
+    JSON သီးသန့် ထပ်တောင်းပြီး ပြင် ကြိုးစားတယ်။"""
     keys = keys if keys is not None else load_keys()
     if not keys:
         raise RuntimeError("GEMINI_API_KEYS မရှိပါ - .env ထဲမှာ ထည့်ပါ "
-                           "(အလုပ်လုပ်တဲ့ key 13 ခုကို comma ခြား၍)")
-    timed = "\n".join(
-        f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in transcript_segments)
-    prompt = modes_mod.build_gemini_prompt(mode_key, timed[:14000])
-    raw, _used_idx, _tried = call_gemini_rotating(prompt, keys)
-    segs = _parse_segments(raw)
-    for s in segs:
+                           "(gemini_keys.txt ထဲမှာ တစ်ကြောင်း တစ်ခု ထည့်လည်း ရတယ်)")
+    lines = [f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}"
+             for s in transcript_segments]
+    chunks, cur, size = [], [], 0
+    for ln in lines:
+        if size + len(ln) > 11000 and cur:
+            chunks.append("\n".join(cur))
+            cur, size = [], 0
+        cur.append(ln)
+        size += len(ln)
+    if cur:
+        chunks.append("\n".join(cur))
+
+    all_segs = []
+    for ci, chunk in enumerate(chunks):
+        if progress_cb:
+            progress_cb(ci, len(chunks))
+        prompt = modes_mod.build_gemini_prompt(mode_key, chunk)
+        raw, _u, _t = call_gemini_rotating(prompt, keys)
+        _save_raw(raw)
+        try:
+            segs = _parse_segments(raw)
+        except RuntimeError:
+            raw2, _u2, _t2 = call_gemini_rotating(
+                prompt + "\n\nIMPORTANT: Respond with ONLY a valid JSON array. "
+                         "No explanation, no markdown, no other text.", keys)
+            _save_raw(raw2)
+            segs = _parse_segments(raw2)
+        all_segs.extend(segs)
+    if progress_cb:
+        progress_cb(len(chunks), len(chunks))
+
+    all_segs.sort(key=lambda s: float(s.get("start", 0)))
+    for s in all_segs:
         s.setdefault("type", modes_mod.MODES[mode_key]["segment_types"][0])
         s.setdefault("speaker", None)
         s.setdefault("gender", None)
         s["voice_id"] = modes_mod.assign_voice_id(s, mode_key)
-    errors, warnings = modes_mod.validate_segments(segs, mode_key)
+    errors, warnings = modes_mod.validate_segments(all_segs, mode_key)
     if errors:
         raise RuntimeError("Segments စစ်ဆေးမှု မအောင်: " + "; ".join(errors))
-    return segs, warnings
+    return all_segs, warnings
 
 
 def run(source, mode_key, out_dir):

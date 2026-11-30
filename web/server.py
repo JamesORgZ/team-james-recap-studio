@@ -175,8 +175,12 @@ class H(BaseHTTPRequestHandler):
                 tsegs = pipeline.step_transcribe(
                     STATE["source"],
                     progress_cb=lambda p, m: set_progress(int(p * 0.85), m))
-                set_progress(90, "Gemini script ရေးနေတယ် (key rotation)...")
-                segs, warns = pipeline.step_script(tsegs, data.get("mode", "real_recap"))
+                set_progress(88, "Gemini script ရေးနေတယ် (key rotation)...")
+                segs, warns = pipeline.step_script(
+                    tsegs, data.get("mode", "real_recap"),
+                    progress_cb=lambda d, t: set_progress(
+                        88 + int(d / max(t, 1) * 11),
+                        f"Gemini script ရေးနေတယ်: အပိုင်း {d}/{t}"))
                 STATE["segments"] = segs
                 set_progress(100, "Script ရပြီ ✅")
                 return self._json({"ok": True, "segments": segs, "warnings": warns})
