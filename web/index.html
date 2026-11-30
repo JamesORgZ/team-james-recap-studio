@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team James Recap Studio</title>
+<style>
+  :root{--bg:#0c1210;--panel:#14201a;--panel2:#1a2a21;--gold:#f5b921;--txt:#e8f0ea;--mut:#9db3a5;--line:#2a3d31}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:"Segoe UI",system-ui,sans-serif}
+  header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:16px;margin:0;color:var(--gold)}
+  input,select,textarea{background:#0a0f0c;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+  button:hover{border-color:var(--gold)}
+  button.on{background:var(--gold);color:#111;font-weight:700}
+  button.primary{background:var(--gold);color:#111;font-weight:700}
+  .wrap{display:flex;gap:10px;padding:10px;align-items:flex-start;flex-wrap:wrap}
+  .left{flex:1 1 520px;min-width:320px}
+  .right{flex:1 1 380px;min-width:300px}
+  #stage{position:relative;background:#000;margin:0 auto;overflow:hidden;border-radius:8px;max-height:62vh}
+  #stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .ov{position:absolute;cursor:move;user-select:none;touch-action:none}
+  .ov.sel{outline:2px dashed var(--gold)}
+  .blurbox{background:rgba(255,255,255,.25);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.35)}
+  .blurbox .rz{position:absolute;right:-8px;bottom:-8px;width:16px;height:16px;background:var(--gold);border-radius:50%;cursor:nwse-resize}
+  .blurbox .del,.sticker .del,.txtov .del{position:absolute;top:-10px;right:-10px;width:20px;height:20px;border-radius:50%;background:#d33;color:#fff;border:none;font-size:12px;line-height:1;display:none}
+  .ov.sel .del{display:block}
+  #logoOv{font-weight:800;color:#ffe135;text-shadow:0 2px 3px #000;white-space:nowrap;padding:2px 8px}
+  #logoOv.neon{text-shadow:0 0 6px currentColor,0 0 14px currentColor}
+  #logoOv.label{background:rgba(0,0,0,.55);border-radius:6px}
+  #logoOv.tag{background:#e01e2b;border-radius:6px}
+  #logoOv.bubble{background:#fff;color:#111!important;border-radius:999px}
+  #subOv{left:0;right:0;bottom:4%;text-align:center;pointer-events:none;font-weight:700;padding:0 6%}
+  #subOv span{padding:2px 10px;border-radius:4px}
+  #subOv.bg-semi span{background:rgba(0,0,0,.5)}
+  #subOv.bg-box span{background:#000}
+  .sticker img{width:100%;display:block;pointer-events:none}
+  .txtov{font-weight:700;text-shadow:0 2px 3px #000;white-space:nowrap}
+  .transport{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .transport input[type=range]{flex:1}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .panel{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .panel.on{display:block}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  .sw{width:26px;height:26px;border-radius:50%;border:2px solid #444;cursor:pointer;padding:0}
+  .sw.on{border-color:var(--gold)}
+  #segs{max-height:260px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px}
+  .seg{display:flex;gap:6px;align-items:center;padding:4px;border-radius:6px}
+  .seg.act{background:#274435}
+  .seg .tm{color:var(--gold);font-size:12px;white-space:nowrap;cursor:pointer}
+  .seg input[type=text]{flex:1}
+  .seg select{max-width:92px}
+  #status{white-space:pre-wrap;color:var(--mut);font-size:13px;margin-top:8px}
+  label{font-size:13px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Team James Recap Studio</h1>
+  <input id="url" placeholder="Video link (Bilibili/YouTube/TikTok)" style="flex:1;min-width:200px">
+  <button id="loadBtn">📥 Load</button>
+  <label style="cursor:pointer">📁 ဖိုင် တင် <input id="file" type="file" accept="video/*" style="display:none"></label>
+  <select id="mode">
+    <option value="real_recap">Real Recap</option>
+    <option value="full_story">Full Story</option>
+    <option value="dubbing">Dubbing</option>
+    <option value="smart_dubbing">Smart Dubbing</option>
+    <option value="narration_dubbing">Narration + Dubbing</option>
+  </select>
+  <button id="scriptBtn">✍️ Script ထုတ်</button>
+  <button id="voiceBtn">🔊 အသံ ထုတ်</button>
+</header>
+
+<div class="wrap">
+  <div class="left">
+    <div id="stage" style="aspect-ratio:9/16;width:min(430px,100%)">
+      <video id="vid" playsinline></video>
+      <div id="subOv"><span></span></div>
+      <div id="logoOv" class="ov" style="left:32%;top:2%">MMmovierecap</div>
+    </div>
+    <div class="transport">
+      <button id="playBtn">▶️</button>
+      <input id="seek" type="range" min="0" max="100" step="0.1" value="0">
+      <span id="clock">0:00 / 0:00</span>
+    </div>
+    <audio id="voiceAudio" controls style="width:100%;margin-top:6px;display:none"></audio>
+    <div id="status">Video link ထည့် (သို့) ဖိုင် တင်ပြီး Load လုပ်ပါ။ ပြင်သမျှ stage ပေါ်မှာ ချက်ချင်း ပေါ်ပါတယ်။</div>
+    <h3 style="margin:10px 0 4px">Script Segments (နှိပ်ရင် အဲဒီ နေရာ သွားမယ် · စာသား ပြင်လို့ ရ)</h3>
+    <div id="segs"></div>
+  </div>
+
+  <div class="right">
+    <div class="tabs">
+      <button data-p="ratio" class="on">📐 Ratio</button>
+      <button data-p="sub">💬 စာတန်း</button>
+      <button data-p="filter">🎨 Filter</button>
+      <button data-p="blur">▦ Blur</button>
+      <button data-p="logo">🏷️ Logo</button>
+      <button data-p="sticker">⭐ Sticker</button>
+      <button data-p="text">✏️ စာသား</button>
+      <button data-p="music">🎵 Music</button>
+    </div>
+
+    <div class="panel on" id="p-ratio">
+      <div class="row" id="ratioBtns">
+        <button data-r="original">မူရင်း</button><button data-r="9:16" class="on">9:16</button>
+        <button data-r="16:9">16:9</button><button data-r="1:1">1:1</button><button data-r="4:5">4:5</button>
+      </div>
+      <div class="row"><label>Fair-use Zoom</label>
+        <input id="zoom" type="range" min="30" max="150" value="120" style="flex:1"><span id="zoomV">120%</span></div>
+      <div class="row"><label><input id="flip" type="checkbox"> Flip (ဘယ်/ညာ လှန်)</label></div>
+    </div>
+
+    <div class="panel" id="p-sub">
+      <div class="row"><label>အရောင်</label><span id="subColors"></span></div>
+      <div class="row"><label>အရွယ်</label><input id="subSize" type="range" min="12" max="30" value="18" style="flex:1"><span id="subSizeV">18</span></div>
+      <div class="row"><label>နောက်ခံ</label>
+        <button data-bg="none" class="subbg on">မပါ</button><button data-bg="semi" class="subbg">ပါးပါး</button><button data-bg="box" class="subbg">အပြည့်</button></div>
+      <div class="row"><label>အချိန် ရွှေ့ (segment အားလုံး)</label>
+        <button class="shift" data-d="-0.5">-0.5s</button><button class="shift" data-d="-0.3">-0.3s</button>
+        <button class="shift" data-d="0.3">+0.3s</button><button class="shift" data-d="0.5">+0.5s</button></div>
+    </div>
+
+    <div class="panel" id="p-filter">
+      <div class="row" id="filterBtns">
+        <button data-f="none">None</button><button data-f="vivid">Vivid</button>
+        <button data-f="cinematic" class="on">Cinematic</button><button data-f="fade">Fade</button>
+        <button data-f="drama">Drama</button><button data-f="vintage">Vintage</button>
+      </div>
+    </div>
+
+    <div class="panel" id="p-blur">
+      <div class="row"><button id="addBlur" class="primary">＋ Blur box ထည့်</button></div>
+      <p style="color:var(--mut);font-size:13px;margin:4px 0">Box ကို video ပေါ်မှာ <b>ဆွဲ ရွှေ့</b>ပါ၊ အဝါ handle နဲ့ <b>အရွယ် ချိန်</b>ပါ၊ ရွေးထားတဲ့ box ကို × နဲ့ ဖျက်ပါ။ တရုတ် စာတန်း/မျက်နှာ ကြိုက်တဲ့ နေရာ ဖုံးလို့ ရတယ်။</p>
+    </div>
+
+    <div class="panel" id="p-logo">
+      <div class="row"><input id="logoText" value="MMmovierecap" style="flex:1">
+        <label><input id="logoOn" type="checkbox" checked> ပြမယ်</label></div>
+      <div class="row"><label>Design</label>
+        <select id="logoStyle"><option value="plain">Plain</option><option value="neon">Neon</option>
+        <option value="cinema">Cinema</option><option value="label">Label</option>
+        <option value="tag">Tag</option><option value="bubble">Bubble</option></select>
+        <label>အရွယ်</label><input id="logoSize" type="range" min="14" max="60" value="28" style="flex:1"></div>
+      <div class="row"><label>အရောင်</label><span id="logoColors"></span></div>
+      <p style="color:var(--mut);font-size:13px;margin:4px 0">Logo ကို video ပေါ်မှာ ဆွဲ ရွှေ့လို့ ရတယ်။</p>
+    </div>
+
+    <div class="panel" id="p-sticker">
+      <div class="row">
+        <button class="addStk" data-s="subscribe">SUBSCRIBE</button>
+        <button class="addStk" data-s="like">👍 Like</button>
+        <button class="addStk" data-s="bell">🔔 Bell</button>
+        <button class="addStk" data-s="follow">＋ Follow</button>
+      </div>
+      <div class="row"><label>ရွေးထားတဲ့ sticker အရွယ်</label><input id="stkSize" type="range" min="8" max="45" value="18" style="flex:1"></div>
+      <div class="row"><label>ပြ�ျိန် စတင် (s)</label><input id="stkStart" type="number" value="0" step="0.5" style="width:80px">
+        <label>ဆုံး (s)</label><input id="stkEnd" type="number" value="5" step="0.5" style="width:80px"></div>
+      <p style="color:var(--mut);font-size:13px;margin:4px 0">Sticker ကို video ပေါ်မှာ ဆွဲ ရွှေ့ပါ။ ပြ�ျိန် အတွင်းပဲ ပေါ်မယ်။</p>
+    </div>
+
+    <div class="panel" id="p-text">
+      <div class="row"><input id="newText" placeholder="ဥပမာ ကြည့်ရှုပေးလို့ ကျေးဇူးတင်ပါတယ်" style="flex:1">
+        <button id="addText" class="primary">＋ ထည့်</button></div>
+      <div class="row"><label>အရောင်</label><span id="textColors"></span>
+        <label>အရွယ်</label><input id="textSize" type="range" min="14" max="60" value="24" style="flex:1"></div>
+      <div class="row"><label>ပြ ချိန် စတင် (s)</label><input id="txtStart" type="number" value="0" step="0.5" style="width:80px">
+        <label>ဆုံး (s)</label><input id="txtEnd" type="number" value="5" step="0.5" style="width:80px"></div>
+      <p style="color:var(--mut);font-size:13px;margin:4px 0">စာသားကို video ပေါ်မှာ ဆွဲ ရွှေ့ပါ။</p>
+    </div>
+
+    <div class="panel" id="p-music">
+      <div class="row"><label>Music ဖိုင် <input id="musicFile" type="file" accept="audio/*"></label></div>
+      <div class="row"><label>Music အသံ</label><input id="musicVol" type="range" min="0" max="200" value="100" style="flex:1"><span id="musicVolV">100%</span></div>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <button id="previewBtn">▶️ Preview (30s)</button>
+      <button id="exportBtn" class="primary">🚀 Export အပြည့်</button>
+      <a id="srtLink" href="#" download style="display:none;color:var(--gold)">SRT download</a>
+    </div>
+    <video id="resultVid" controls style="width:100%;margin-top:8px;display:none"></video>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const stage=$('#stage'), vid=$('#vid');
+const S={ratio:'9:16',zoom:120,flip:false,filter:'cinematic',
+  sub:{color:'yellow',size:18,bg:'none'},segments:[],selStk:null,selTxt:null,
+  logoColor:'yellow',textColor:'white'};
+const CSSF={none:'',vivid:'saturate(1.35) contrast(1.08)',cinematic:'contrast(1.12) saturate(0.92) brightness(0.98)',
+  fade:'contrast(0.92) brightness(1.05) saturate(0.85)',drama:'contrast(1.22) saturate(1.05)',
+  vintage:'sepia(0.35) saturate(0.75) contrast(1.05)'};
+const COLORS={white:'#ffffff',yellow:'#ffe135',green:'#37e08b',pink:'#ff7ad9',cyan:'#4de8ff',orange:'#ffa53a',red:'#ff5252'};
+function status(t){$('#status').textContent=t}
+function fmt(t){t=Math.max(0,t|0);return (t/60|0)+':'+String(t%60).padStart(2,'0')}
+function applyVideoFx(){vid.style.filter=CSSF[S.filter]||'';
+  vid.style.transform=`scale(${S.zoom/100}) scaleX(${S.flip?-1:1})`}
+function frac(el){const r=stage.getBoundingClientRect();
+  return {x:el.offsetLeft/r.width,y:el.offsetTop/r.height,w:el.offsetWidth/r.width,h:el.offsetHeight/r.height}}
+
+/* ---------- load ---------- */
+async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error||'error'); return j}
+$('#loadBtn').onclick=async()=>{try{status('Download လုပ်နေတယ်...');
+  const j=await post('/api/load',{url:$('#url').value}); setVideo(j); status('Load ပြီးပြီ ✅')}catch(e){status('မအောင်မြင်: '+e.message)}};
+$('#file').onchange=async e=>{const f=e.target.files[0]; if(!f) return; status('တင်နေတယ်...');
+  const r=await fetch('/api/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+  const j=await r.json(); if(!r.ok) return status('မအောင်မြင်: '+j.error);
+  setVideo(j); status('ဖိုင် load ပြီးပြီ ✅')};
+function setVideo(j){vid.src=j.video; applyVideoFx(); updSubSize()}
+$('#musicFile').onchange=async e=>{const f=e.target.files[0]; if(!f) return;
+  await fetch('/api/music?name='+encodeURIComponent(f.name),{method:'POST',body:f}); status('Music တင်ပြီးပြီ ✅')};
+
+/* ---------- transport ---------- */
+$('#playBtn').onclick=()=>{vid.paused?vid.play():vid.pause()};
+vid.onplay=()=>$('#playBtn').textContent='⏸️'; vid.onpause=()=>$('#playBtn').textContent='▶️';
+vid.ontimeupdate=()=>{if(vid.duration){$('#seek').value=vid.currentTime/vid.duration*100;
+  $('#clock').textContent=fmt(vid.currentTime)+' / '+fmt(vid.duration)} updSub()};
+$('#seek').oninput=e=>{if(vid.duration) vid.currentTime=e.target.value/100*vid.duration};
+
+/* ---------- tabs ---------- */
+$$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); $$('.panel').forEach(p=>p.classList.remove('on')); $('#p-'+b.dataset.p).classList.add('on')});
+
+/* ---------- ratio / zoom / flip / filter ---------- */
+$('#ratioBtns').onclick=e=>{const b=e.target.closest('button'); if(!b) return;
+  $$('#ratioBtns button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); S.ratio=b.dataset.r;
+  stage.style.aspectRatio=S.ratio==='original'?(vid.videoWidth&&vid.videoHeight?vid.videoWidth+'/'+vid.videoHeight:'16/9'):S.ratio.replace(':','/')};
+$('#zoom').oninput=e=>{S.zoom=+e.target.value; $('#zoomV').textContent=S.zoom+'%'; applyVideoFx()};
+$('#flip').onchange=e=>{S.flip=e.target.checked; applyVideoFx()};
+$('#filterBtns').onclick=e=>{const b=e.target.closest('button'); if(!b) return;
+  $$('#filterBtns button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); S.filter=b.dataset.f; applyVideoFx()};
+
+/* ---------- subtitles ---------- */
+function swatches(el,cur,fn){Object.entries(COLORS).forEach(([k,v])=>{const b=document.createElement('button');
+  b.className='sw'+(k===cur?' on':''); b.style.background=v; b.title=k; b.onclick=()=>{el.querySelectorAll('.sw').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(k)}; el.appendChild(b)})}
+swatches($('#subColors'),S.sub.color,k=>{S.sub.color=k; updSub()});
+swatches($('#logoColors'),S.logoColor,k=>{S.logoColor=k; updLogo()});
+swatches($('#textColors'),S.textColor,k=>{S.textColor=k; if(S.selTxt) S.selTxt.style.color=COLORS[k]});
+$('#subSize').oninput=e=>{S.sub.size=+e.target.value; $('#subSizeV').textContent=S.sub.size; updSubSize()};
+$$('.subbg').forEach(b=>b.onclick=()=>{$$('.subbg').forEach(x=>x.classList.remove('on')); b.classList.add('on');
+  S.sub.bg=b.dataset.bg; $('#subOv').className=S.sub.bg==='none'?'':'bg-'+S.sub.bg});
+$$('.shift').forEach(b=>b.onclick=()=>{const d=+b.dataset.d;
+  S.segments.forEach(s=>{s.start=Math.max(0,s.start+d); s.end=Math.max(s.start+0.1,s.end+d)}); drawSegs(); status('အချိန် '+d+'s ရွှေ့ပြီးပြီ')});
+function updSubSize(){$('#subOv').style.fontSize=(stage.clientWidth*S.sub.size/720*1.7)+'px'}
+function curSeg(){return S.segments.find(s=>vid.currentTime>=s.start&&vid.currentTime<=s.end)}
+function updSub(){const s=curSeg(); $('#subOv').querySelector('span').textContent=s?s.text:'';
+  $('#subOv').querySelector('span').style.color=COLORS[S.sub.color];
+  $$('.seg').forEach((el,i)=>el.classList.toggle('act',S.segments[i]===s))}
+
+/* ---------- segments ---------- */
+$('#scriptBtn').onclick=async()=>{try{status('Whisper + Gemini script ထုတ်နေတယ် (နည်းနည်း ကြာမယ်)...');
+  const j=await post('/api/script',{mode:$('#mode').value}); S.segments=j.segments; drawSegs();
+  status('Script ပြီးပြီ ✅ segment '+j.segments.length+' ခု'+(j.warnings&&j.warnings.length?'\n'+j.warnings.join('\n'):''))}catch(e){status('မအောင်မြင်: '+e.message)}};
+$('#voiceBtn').onclick=async()=>{try{status('VoxCPM2 အသံ ထုတ်နေတယ်...');
+  const j=await post('/api/voice',{segments:S.segments}); const a=$('#voiceAudio');
+  a.src=j.audio; a.style.display='block'; status('အသံ ပြီးပြီ ✅ နားထောင်ကြည့်ပါ')}catch(e){status('မအောင်မြင်: '+e.message)}};
+function drawSegs(){const box=$('#segs'); box.innerHTML='';
+  S.segments.forEach((s,i)=>{const d=document.createElement('div'); d.className='seg';
+    d.innerHTML=`<span class="tm">${fmt(s.start)}-${fmt(s.end)}</span>`;
+    const inp=document.createElement('input'); inp.type='text'; inp.value=s.text;
+    inp.onchange=()=>{s.text=inp.value; updSub()}; d.appendChild(inp);
+    const sel=document.createElement('select');
+    ['narrator','male','female'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;sel.appendChild(o)});
+    sel.value=s.voice_id||'narrator'; sel.onchange=()=>s.voice_id=sel.value; d.appendChild(sel);
+    d.querySelector('.tm').onclick=()=>{vid.currentTime=s.start; vid.play()};
+    box.appendChild(d)})}
+
+/* ---------- drag ---------- */
+function drag(el,rz){el.addEventListener('pointerdown',e=>{if(e.target.classList.contains('del'))return;
+  select(el); const r=stage.getBoundingClientRect(); const sx=e.clientX,sy=e.clientY;
+  const ol=el.offsetLeft,ot=el.offsetTop,ow=el.offsetWidth,oh=el.offsetHeight;
+  const resizing=rz&&e.target.classList.contains('rz');
+  function mv(ev){const dx=ev.clientX-sx,dy=ev.clientY-sy;
+    if(resizing){el.style.width=Math.max(30,ow+dx)+'px'; el.style.height=Math.max(20,oh+dy)+'px'}
+    else{el.style.left=Math.min(r.width-el.offsetWidth,Math.max(0,ol+dx))+'px';
+         el.style.top=Math.min(r.height-el.offsetHeight,Math.max(0,ot+dy))+'px'}}
+  function up(){removeEventListener('pointermove',mv); removeEventListener('pointerup',up)}
+  addEventListener('pointermove',mv); addEventListener('pointerup',up); e.preventDefault()})}
+function select(el){$$('.ov').forEach(x=>x.classList.remove('sel')); if(el) el.classList.add('sel');
+  if(el&&el.classList.contains('sticker')){S.selStk=el; $('#stkSize').value=el.offsetWidth/stage.clientWidth*100;
+    $('#stkStart').value=el.dataset.start||0; $('#stkEnd').value=el.dataset.end||5}
+  if(el&&el.classList.contains('txtov')) S.selTxt=el}
+stage.addEventListener('pointerdown',e=>{if(e.target===stage||e.target===vid) select(null)});
+
+/* ---------- blur ---------- */
+$('#addBlur').onclick=()=>{const d=document.createElement('div');
+  d.className='ov blurbox'; d.style.cssText='left:5%;top:76%;width:90%;height:14%';
+  d.innerHTML='<span class="rz"></span><button class="del">×</button>';
+  d.querySelector('.del').onclick=()=>d.remove(); stage.appendChild(d); drag(d,true); select(d)};
+
+/* ---------- logo ---------- */
+const logoOv=$('#logoOv'); drag(logoOv,false);
+function updLogo(){logoOv.textContent=$('#logoText').value||'';
+  logoOv.style.display=$('#logoOn').checked?'block':'none';
+  logoOv.style.fontSize=($('#logoSize').value*stage.clientWidth/720*1.4)+'px';
+  logoOv.style.color=COLORS[S.logoColor]; logoOv.className='ov '+$('#logoStyle').value}
+['logoText','logoSize','logoStyle','logoOn'].forEach(id=>$('#'+id).addEventListener('input',updLogo));
+
+/* ---------- sticker ---------- */
+$$('.addStk').forEach(b=>b.onclick=()=>{const d=document.createElement('div');
+  d.className='ov sticker'; d.dataset.name=b.dataset.s; d.dataset.start=0; d.dataset.end=5;
+  d.style.cssText='left:76%;top:3%;width:18%';
+  d.innerHTML=`<img src="/stickers/${b.dataset.s}.png"><button class="del">×</button>`;
+  d.querySelector('.del').onclick=()=>d.remove(); stage.appendChild(d); drag(d,false); select(d)});
+$('#stkSize').oninput=e=>{if(S.selStk) S.selStk.style.width=e.target.value+'%'};
+$('#stkStart').onchange=e=>{if(S.selStk) S.selStk.dataset.start=e.target.value};
+$('#stkEnd').onchange=e=>{if(S.selStk) S.selStk.dataset.end=e.target.value};
+
+/* ---------- text ---------- */
+$('#addText').onclick=()=>{const t=$('#newText').value.trim(); if(!t) return;
+  const d=document.createElement('div'); d.className='ov txtov'; d.textContent=t;
+  d.dataset.start=$('#txtStart').value; d.dataset.end=$('#txtEnd').value;
+  d.style.cssText=`left:15%;top:55%;color:${COLORS[S.textColor]};font-size:${$('#textSize').value*stage.clientWidth/720*1.4}px`;
+  const del=document.createElement('button'); del.className='del'; del.textContent='×';
+  del.onclick=()=>d.remove(); d.appendChild(del);
+  stage.appendChild(d); drag(d,false); select(d); S.selTxt=d};
+$('#textSize').oninput=e=>{if(S.selTxt) S.selTxt.style.fontSize=(e.target.value*stage.clientWidth/720*1.4)+'px'};
+
+/* ---------- export ---------- */
+function collect(){const spec={ratio:S.ratio,zoom:S.zoom,flip:S.flip,filter:S.filter,
+  blur_boxes:$$('.blurbox').map(frac),
+  logo:$('#logoOn').checked?{text:$('#logoText').value,x:frac(logoOv).x,y:frac(logoOv).y,
+    size:+$('#logoSize').value,color:S.logoColor,style:$('#logoStyle').value}:null,
+  stickers:$$('.sticker').map(el=>{const f=frac(el);return {name:el.dataset.name,x:f.x,y:f.y,w:f.w,
+    start:+el.dataset.start||0,end:+el.dataset.end||5}}),
+  texts:$$('.txtov').map(el=>{const f=frac(el);return {text:el.childNodes[0].textContent,x:f.x,y:f.y,
+    size:Math.round(parseFloat(el.style.fontSize)/(stage.clientWidth/720*1.4))||24,
+    color:'white',start:+el.dataset.start||0,end:+el.dataset.end||5}}),
+  sub_style:S.sub,music_volume:+$('#musicVol').value/100};
+  return spec}
+async function doExport(maxs){try{status(maxs?'Preview render လုပ်နေတယ်...':'Export လုပ်နေတယ် (ကြာနိုင်တယ်)...');
+  const j=await post('/api/export',{spec:collect(),mode:$('#mode').value,max_seconds:maxs});
+  const rv=$('#resultVid'); rv.src=j.video; rv.style.display='block'; rv.play();
+  if(j.srt){const a=$('#srtLink'); a.href=j.srt; a.style.display='inline'}
+  status('ပြီးပြီ ✅ အောက်က player မှာ ကြည့်ပါ')}catch(e){status('မအောင်မြင်: '+e.message)}}
+$('#previewBtn').onclick=()=>doExport(30);
+$('#exportBtn').onclick=()=>doExport(null);
+$('#musicVol').oninput=e=>$('#musicVolV').textContent=e.target.value+'%';
+addEventListener('resize',()=>{updSubSize(); updLogo()});
+updLogo();
+</script>
+</body>
+</html>
