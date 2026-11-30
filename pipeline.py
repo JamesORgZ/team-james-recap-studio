@@ -29,6 +29,8 @@ MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 DEAD_CODES = {400, 402, 403, 404}     # ဒီ key အတွက် အမြဲ မရ (access မရှိ/credit ကုန်/model မရ)
 QUOTA_CODES = {429, 500, 502, 503}    # ခဏ မရ (quota/overload) - ဒီ call ပဲ ကျော်
 _dead_key_idx = set()                  # ဒီ run အတွင်း dead လို့ မှတ်ထားတဲ့ key နံပါတ်တွေ
+_cooldown_until = {}                   # key နံပါတ် -> ဒီအချိန် အထိ 429 cooldown (epoch)
+_last_good = {"idx": None}             # နောက်ဆုံး အောင်မြင်ခဲ့တဲ့ key - အဲဒီက စလှည့်တယ်
 
 
 def load_keys():
@@ -169,24 +171,39 @@ def call_gemini_rotating(prompt, keys):
     အောင်မြင်ရင် (အထွက် စာ, သုံးလိုက်တဲ့ key နံပါတ်, စမ်းခဲ့တဲ့ အရေအတွက်) ပြန်ပေးတယ်။
     Key တန်ဖိုးကို ဘယ်တော့မှ print မလုပ်ဘူး - နံပါတ် ပဲ ပြတယ်။
     """
+    import time as _time
+    now = _time.time()
+    all_idx = [i for i in range(1, len(keys) + 1) if i not in _dead_key_idx]
+    # အစဉ်: နောက်ဆုံး ကောင်းတဲ့ key က စ, ပြီးမှ ကျန်တာ; cooldown ထဲ ရှိတဲ့ key ကို
+    # လုံးဝ မခေါ်ဘဲ ကျော်တယ် (429 တွေ ထပ်ခါထပ်ခါ မဖြစ်အောင်)
+    ready = [i for i in all_idx if _cooldown_until.get(i, 0) <= now]
+    if _last_good["idx"] in ready:
+        ready.remove(_last_good["idx"])
+        ready.insert(0, _last_good["idx"])
+    order = ready if ready else all_idx
     tried = 0
     last_err = None
-    for idx, key in enumerate(keys, 1):
-        if idx in _dead_key_idx:
-            continue
+    for idx in order:
+        key = keys[idx - 1]
         tried += 1
         try:
             text = _call_gemini(key, prompt)
+            _last_good["idx"] = idx
+            skipped_cd = len(all_idx) - len(ready)
             print(f"      Gemini OK: key #{idx} (စမ်းခဲ့တာ {tried} ခု, "
-                  f"dead မှတ်ထားတာ {len(_dead_key_idx)} ခု)")
+                  f"dead {len(_dead_key_idx)} ခု, cooldown ကျော် {skipped_cd} ခု)")
             return text, idx, tried
         except GeminiKeyError as e:
             last_err = e
             if e.code in DEAD_CODES:
                 _dead_key_idx.add(idx)
                 print(f"      key #{idx}: HTTP {e.code} - dead, ကျော်မယ်")
+            elif e.code == 429:
+                _cooldown_until[idx] = _time.time() + 65
+                print(f"      key #{idx}: HTTP 429 - quota, 65s cooldown မှတ်ထားမယ်")
             else:
-                print(f"      key #{idx}: HTTP {e.code} - quota/overload, နောက် key")
+                _cooldown_until[idx] = _time.time() + 20
+                print(f"      key #{idx}: HTTP {e.code} - overload, 20s cooldown")
             continue
         except Exception as e:
             last_err = e
