@@ -216,6 +216,8 @@ if __name__ == "__main__":
     try:
         import tools_bootstrap
         tools_bootstrap.ensure_tools()
+        import threading
+        threading.Thread(target=tools_bootstrap.ensure_whisper_gpu, daemon=True).start()
     except Exception as e:
         print(f"[tools] bootstrap skipped: {e}")
     print(f"Team James Recap Studio (Web Editor): http://127.0.0.1:{port}")

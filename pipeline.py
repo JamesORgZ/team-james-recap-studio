@@ -85,21 +85,50 @@ def step_download(source, work_dir):
     raise RuntimeError("download ပြီးပေမယ့် ဖိုင် မတွေ့ပါ")
 
 
+def _add_nvidia_dll_dirs():
+    """pip nvidia-* package တွေ ရှိရင် သူတို့ bin folder ကို DLL search ထဲ ထည့်တယ်
+    (cublas64_12.dll မတွေ့တဲ့ ပြဿနာ အတွက်)"""
+    import importlib
+    for pkg in ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_runtime", "nvidia.cufft"):
+        try:
+            m = importlib.import_module(pkg)
+            base = os.path.dirname(m.__file__)
+            for sub in ("bin", "lib"):
+                d = os.path.join(base, sub)
+                if os.path.isdir(d):
+                    try:
+                        os.add_dll_directory(d)
+                    except Exception:
+                        pass
+                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+        except Exception:
+            continue
+
+
 def step_transcribe(video_path, model_size="small"):
-    """faster-whisper နဲ့ မူရင်း စကား segments [{start,end,text}] ထုတ်တယ်။"""
+    """faster-whisper နဲ့ မူရင်း စကား segments [{start,end,text}] ထုတ်တယ်။
+    GPU (cuda) အရင် စမ်းတယ် - cublas စတဲ့ error တစ်ခုခု တက်ရင် CPU int8 နဲ့
+    အလိုအလျောက် ပြန် လုပ်တယ် (crash မဖြစ်ဘူး)။"""
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         raise RuntimeError(
             "faster-whisper မသွင်းရသေးပါ - recap bot ရဲ့ install_whisper.bat နဲ့ "
             "သွင်းပါ (av==18.1.0 pin ပါပြီး), သို့မဟုတ် pip install faster-whisper")
+    _add_nvidia_dll_dirs()
+
+    def _run(device, ctype):
+        model = WhisperModel(model_size, device=device, compute_type=ctype)
+        segments, _info = model.transcribe(video_path, vad_filter=True)
+        # generator ကို ဒီထဲမှာပဲ အပြည့် ဖတ်တယ် - error က ဒီမှာ တက်တတ်လို့
+        return [{"start": round(s.start, 2), "end": round(s.end, 2),
+                 "text": s.text.strip()} for s in segments if s.text.strip()]
+
     try:
-        model = WhisperModel(model_size, device="cuda", compute_type="float16")
-    except Exception:
-        model = WhisperModel(model_size, device="cpu", compute_type="int8")
-    segments, _info = model.transcribe(video_path, vad_filter=True)
-    return [{"start": round(s.start, 2), "end": round(s.end, 2),
-             "text": s.text.strip()} for s in segments if s.text.strip()]
+        return _run("cuda", "float16")
+    except Exception as e:
+        print(f"[whisper] GPU မရပါ ({e}) - CPU int8 နဲ့ ပြန် လုပ်မယ် (နည်းနည်း ကြာနိုင်တယ်)")
+        return _run("cpu", "int8")
 
 
 class GeminiKeyError(Exception):

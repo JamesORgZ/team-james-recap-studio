@@ -60,3 +60,34 @@ def ensure_tools():
     except Exception as e:
         print(f"[tools] ffmpeg download failed: {e}")
         return False
+
+
+def ensure_whisper_gpu():
+    """Whisper GPU အတွက် nvidia-cublas/cudnn pip package တွေ မရှိရင် တစ်ခါ သွင်းတယ်။
+    မအောင်မြင်ရင်/ကြာရင် ပြဿနာ မရှိဘူး - pipeline က CPU နဲ့ အလိုအလျောက် လုပ်တယ်။"""
+    marker = os.path.join(HERE, "tools", ".whisper_gpu_done")
+    if os.path.isfile(marker):
+        return True
+    try:
+        import nvidia.cublas  # noqa: F401
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        open(marker, "w").close()
+        return True
+    except Exception:
+        pass
+    if sys.platform != "win32":
+        return False
+    try:
+        print("[tools] Installing Whisper GPU libraries once (nvidia-cublas + cudnn, ~1GB)...")
+        import subprocess
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                            "nvidia-cublas-cu12", "nvidia-cudnn-cu12"],
+                           capture_output=True, text=True, timeout=1200)
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        open(marker, "w").close()
+        print("[tools] Whisper GPU libraries installed" if r.returncode == 0
+              else "[tools] Whisper GPU install failed - CPU mode will be used")
+        return r.returncode == 0
+    except Exception as e:
+        print(f"[tools] Whisper GPU install skipped: {e}")
+        return False
