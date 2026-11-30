@@ -91,3 +91,35 @@ def ensure_whisper_gpu():
     except Exception as e:
         print(f"[tools] Whisper GPU install skipped: {e}")
         return False
+
+
+def ensure_voxcpm_latest():
+    """Worker env (.env VOX_WORKER_PYTHON) ထဲက voxcpm package ကို နောက်ဆုံး
+    version သို့ တစ်ခါ upgrade လုပ်တယ်။ Model က openbmb/VoxCPM2 (နောက်ဆုံး major
+    release) ကို from_pretrained က auto pull လုပ်တယ်။"""
+    marker = os.path.join(HERE, "tools", ".voxcpm_upgraded")
+    if os.path.isfile(marker):
+        return True
+    py = None
+    env_path = os.path.join(HERE, ".env")
+    if os.path.isfile(env_path):
+        for line in open(env_path, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if line.startswith("VOX_WORKER_PYTHON="):
+                py = line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+    if not py or not os.path.isfile(py):
+        return False  # .env မပြင်ရသေးရင် နောက်မှ ပြန် စမ်းမယ် (marker မရေးဘူး)
+    try:
+        print("[tools] Upgrading voxcpm package to latest in worker env (one-time)...")
+        import subprocess
+        r = subprocess.run([py, "-m", "pip", "install", "-q", "-U", "voxcpm"],
+                           capture_output=True, text=True, timeout=1200)
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        open(marker, "w").close()
+        print("[tools] voxcpm upgrade done" if r.returncode == 0 else
+              "[tools] voxcpm upgrade failed - keeping current version")
+        return r.returncode == 0
+    except Exception as e:
+        print(f"[tools] voxcpm upgrade skipped: {e}")
+        return False

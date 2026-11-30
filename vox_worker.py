@@ -35,9 +35,13 @@ def main():
 
     import numpy as np
     import soundfile as sf
+    import voxcpm as _voxcpm_pkg
     from voxcpm import VoxCPM
 
-    print("[vox] Loading VoxCPM2 (load_denoiser=False)...", flush=True)
+    print(f"[vox] voxcpm package version: {getattr(_voxcpm_pkg, '__version__', '?')}",
+          flush=True)
+    print("[vox] Loading VoxCPM2 (openbmb/VoxCPM2 - latest model, load_denoiser=False)...",
+          flush=True)
     model = VoxCPM.from_pretrained("openbmb/VoxCPM2", load_denoiser=False)
     try:
         sr = int(model.tts_model.sample_rate)
@@ -59,8 +63,26 @@ def main():
         if os.path.isfile(out):
             print(f"[vox] ({i + 1}/{len(segments)}) ရှိပြီးသား, ကျော်", flush=True)
             continue
-        wav = model.generate(text=seg["text"], reference_wav_path=ref,
-                             cfg_value=CFG, inference_timesteps=TIMESTEPS)
+        # Ultimate Cloning: voices/<voice_id>.txt (reference ရဲ့ အတိအကျ စာသား) ရှိရင်
+        # prompt အနေနဲ့ ပါ သုံးတယ် - clone သစ္စာရှိမှု အကောင်းဆုံး ရတယ်
+        kwargs = dict(text=seg["text"], reference_wav_path=ref,
+                      cfg_value=CFG, inference_timesteps=TIMESTEPS)
+        txt_path = os.path.splitext(ref)[0] + ".txt"
+        if os.path.isfile(txt_path):
+            try:
+                prompt_text = open(txt_path, encoding="utf-8").read().strip()
+                if prompt_text:
+                    kwargs.update(prompt_wav_path=ref, prompt_text=prompt_text)
+                    print(f"[vox] ({i + 1}/{len(segments)}) Ultimate Cloning "
+                          f"(transcript ပါတယ်)", flush=True)
+            except Exception:
+                pass
+        try:
+            wav = model.generate(**kwargs)
+        except TypeError:
+            kwargs.pop("prompt_wav_path", None)
+            kwargs.pop("prompt_text", None)
+            wav = model.generate(**kwargs)
         wav = np.asarray(wav, dtype=np.float32).reshape(-1)
         sf.write(out, wav, sr)
         print(f"[vox] ({i + 1}/{len(segments)}) {vid}: {len(wav) / sr:.1f}s -> {out}",
