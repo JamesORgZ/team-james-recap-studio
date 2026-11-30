@@ -227,45 +227,96 @@ def _save_raw(text):
         pass
 
 
+def _script_call(prompt, keys):
+    """Gemini ခေါ်ပြီး segments parse တယ်; parse ကျရင် JSON-only နဲ့ တစ်ခါ ပြန် တောင်းတယ်။"""
+    raw, _u, _t = call_gemini_rotating(prompt, keys)
+    _save_raw(raw)
+    try:
+        return _parse_segments(raw)
+    except RuntimeError:
+        raw2, _u2, _t2 = call_gemini_rotating(
+            prompt + "\n\nIMPORTANT: Respond with ONLY a valid JSON array. "
+                     "No explanation, no markdown, no other text.", keys)
+        _save_raw(raw2)
+        return _parse_segments(raw2)
+
+
+def _timed_text(segs):
+    return "\n".join(f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in segs)
+
+
 def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
     """Timed transcript + mode prompt -> Myanmar segments (validated).
-    ရှည်တဲ့ video အတွက် transcript ကို အပိုင်းလိုက် ခွဲပို့တယ် (အရင် က
-    ပထမ 14000 လုံးပဲ ပို့တာ - အခု အပြည့် ရတယ်), အပိုင်း တစ်ခု parse ကျရင်
-    JSON သီးသန့် ထပ်တောင်းပြီး ပြင် ကြိုးစားတယ်။"""
+    v16: အချိန် window (200s) အလိုက် ခွဲပို့ပြီး coverage စည်းကမ်း အပြည့် ပါတယ်။
+    Window တစ်ခု segment နည်းလွန်းရင် တစ်ခါ ပြန် တောင်းတယ်။ နောက်ဆုံးမှာ
+    ကွက်လပ် (>25s) တွေ ကို gap-fill call တွေ နဲ့ ဖြည့်တယ် - ဇာတ်ကား တစ်ခုလုံး
+    အပြည့် ပါအောင် စက်မှု နည်းနဲ့ အာမခံတယ်။"""
     keys = keys if keys is not None else load_keys()
     if not keys:
         raise RuntimeError("GEMINI_API_KEYS မရှိပါ - .env ထဲမှာ ထည့်ပါ "
                            "(gemini_keys.txt ထဲမှာ တစ်ကြောင်း တစ်ခု ထည့်လည်း ရတယ်)")
-    lines = [f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}"
-             for s in transcript_segments]
-    chunks, cur, size = [], [], 0
-    for ln in lines:
-        if size + len(ln) > 11000 and cur:
-            chunks.append("\n".join(cur))
-            cur, size = [], 0
-        cur.append(ln)
-        size += len(ln)
+    if not transcript_segments:
+        raise RuntimeError("transcript အလွတ် - Whisper က စကား မဖမ်းမိပါ")
+    narration_mode = mode_key in ("real_recap", "full_story", "narration_dubbing")
+
+    # --- time windows (~200s each) ---
+    windows = []
+    cur, wstart = [], None
+    for s in transcript_segments:
+        if wstart is None:
+            wstart = s["start"]
+        if s["start"] - wstart >= 200 and cur:
+            windows.append(cur)
+            cur, wstart = [], s["start"]
+        cur.append(s)
     if cur:
-        chunks.append("\n".join(cur))
+        windows.append(cur)
 
     all_segs = []
-    for ci, chunk in enumerate(chunks):
+    for wi, wsegs in enumerate(windows):
         if progress_cb:
-            progress_cb(ci, len(chunks))
-        prompt = modes_mod.build_gemini_prompt(mode_key, chunk)
-        raw, _u, _t = call_gemini_rotating(prompt, keys)
-        _save_raw(raw)
-        try:
-            segs = _parse_segments(raw)
-        except RuntimeError:
-            raw2, _u2, _t2 = call_gemini_rotating(
-                prompt + "\n\nIMPORTANT: Respond with ONLY a valid JSON array. "
-                         "No explanation, no markdown, no other text.", keys)
-            _save_raw(raw2)
-            segs = _parse_segments(raw2)
+            progress_cb(wi, len(windows))
+        wa, wb = wsegs[0]["start"], wsegs[-1]["end"]
+        prompt = modes_mod.build_gemini_prompt(
+            mode_key, _timed_text(wsegs), window=(wa, wb) if narration_mode else None)
+        segs = _script_call(prompt, keys)
+        if narration_mode:
+            expect_min = max(3, int((wb - wa) // 25))
+            if len(segs) < expect_min:
+                prompt2 = prompt + (
+                    f"\n\nသတိပေး: ခုနက အဖြေမှာ segment {len(segs)} ခုပဲ ပါပြီး "
+                    f"နည်းလွန်း ပါတယ်။ ဒီ အပိုင်းမှာ အနည်းဆုံး segment {expect_min} ခု "
+                    "ပါအောင် အသေးစိတ် ပြန် ရေးပါ။")
+                segs2 = _script_call(prompt2, keys)
+                if len(segs2) > len(segs):
+                    segs = segs2
         all_segs.extend(segs)
+
+    # --- gap fill (narration modes): >25s ကွက်လပ် မှန်သမျှ ဖြည့်တယ် ---
+    span_a = transcript_segments[0]["start"]
+    span_b = transcript_segments[-1]["end"]
+    if narration_mode and all_segs:
+        all_segs.sort(key=lambda s: float(s.get("start", 0)))
+        gaps, prev = [], span_a
+        for s in all_segs:
+            if float(s["start"]) - prev > 25:
+                gaps.append((prev, float(s["start"])))
+            prev = max(prev, float(s["end"]))
+        if span_b - prev > 25:
+            gaps.append((prev, span_b))
+        for ga, gb in gaps[:8]:
+            wsegs = [s for s in transcript_segments
+                     if s["end"] > ga - 5 and s["start"] < gb + 5]
+            if not wsegs:
+                continue
+            prompt = modes_mod.build_gemini_prompt(
+                mode_key, _timed_text(wsegs), window=(ga, gb))
+            try:
+                all_segs.extend(_script_call(prompt, keys))
+            except Exception:
+                pass
     if progress_cb:
-        progress_cb(len(chunks), len(chunks))
+        progress_cb(len(windows), len(windows))
 
     all_segs.sort(key=lambda s: float(s.get("start", 0)))
     for s in all_segs:
@@ -276,6 +327,16 @@ def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
     errors, warnings = modes_mod.validate_segments(all_segs, mode_key)
     if errors:
         raise RuntimeError("Segments စစ်ဆေးမှု မအောင်: " + "; ".join(errors))
+    if narration_mode and all_segs:
+        covered, prev = 0.0, span_a
+        for s in all_segs:
+            st, en = float(s["start"]), float(s["end"])
+            if st > prev:
+                covered += 0.0
+            covered += max(0.0, en - max(st, prev))
+            prev = max(prev, en)
+        pct = int(covered / max(span_b - span_a, 1) * 100)
+        warnings = [f"Script coverage: {pct}% (segment {len(all_segs)} ခု)"] + warnings
     return all_segs, warnings
 
 

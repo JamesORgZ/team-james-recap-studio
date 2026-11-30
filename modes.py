@@ -70,8 +70,13 @@ def assign_voice_id(seg, mode_key):
     return "male"  # dubbing (gender မခွဲ) - default clone အသံ တစ်ခု တည်း
 
 
-def build_gemini_prompt(mode_key, transcript):
-    """mode အလိုက် Gemini ကို ပေးမယ့် prompt။ အထွက် = JSON segments ပဲ။"""
+NARRATION_CHARS_PER_SEC = 11.0
+
+
+def build_gemini_prompt(mode_key, transcript, window=None):
+    """mode အလိုက် Gemini ကို ပေးမယ့် prompt။ အထွက် = JSON segments ပဲ။
+    window=(start,end) ပေးရင် အဲဒီ အချိန် အပိုင်း တစ်ခုလုံး ကွက်လပ် မရှိအောင်
+    ဖုံးဖို့ coverage စည်းကမ်း ပါ ထည့်ပေးတယ် (narration mode တွေ အတွက်)။"""
     mode = MODES[mode_key]
     base_tail = (
         "\n\nအထွက်ကို JSON array တစ်ခုတည်း ပဲ ပြန်ပေးပါ (အခြား စာ မရေးပါနဲ့):\n"
@@ -81,7 +86,9 @@ def build_gemini_prompt(mode_key, transcript):
     )
     if mode_key == "real_recap":
         body = ("အောက်ပါ ဇာတ်လမ်း transcript ကို third-person (ဘေးက ပြန်ပြောတဲ့) "
-                "recap ပုံစံနဲ့ အတိုချုံး မြန်မာလို ပြန်ရေးပါ။ အရေးကြီး အချက် တွေ ပဲ ယူပါ။ "
+                "recap ပုံစံနဲ့ မြန်မာလို ပြန်ပြောပါ။ အတိုချုံး မဟုတ်ဘူး - ဇာတ်ကွက် "
+                "တစ်ခုမှ မကျော်ဘဲ အစ က နေ အဆုံး တစ်ဆက်တည်း နားလည်အောင် အပြည့် ပြောပါ။ "
+                "စကားပြော တွေ ကို ဇာတ်ကြောင်း အဖြစ် ပြောင်းပြောပါ (တိုက်ရိုက် မကူးပါနဲ့)။ "
                 "Segment တိုင်းက type='narration' ဖြစ်ရမယ်။")
     elif mode_key == "full_story":
         body = ("အောက်ပါ ဇာတ်လမ်း transcript ကို အစ က နေ အဆုံး အပြည့်အစုံ "
@@ -102,7 +109,19 @@ def build_gemini_prompt(mode_key, transcript):
                 "တကယ် ပြောတဲ့ စကား ကို type='dialogue' အဖြစ် တစ်ကြောင်းချင်း ဘာသာပြန်ပါ။ "
                 "Dialogue မှာ speaker (S1, S2, ...) နဲ့ gender (male/female) ထည့်ပေးပါ။ "
                 f"Dialogue စာသားက သူ့ slot ({CHARS_PER_SEC:.0f} လုံး/စက္ကန့် ခန့်) အတွင်း ပြောနိုင်တဲ့ အရှည် ဖြစ်ရမယ်။")
-    return body + base_tail + "\n\nTranscript:\n" + transcript
+    coverage = ""
+    if window and mode_key in ("real_recap", "full_story", "narration_dubbing"):
+        a, b = window
+        coverage = (
+            f"\n\nအရေးကြီးဆုံး စည်းကမ်း (coverage): ဒီ transcript က အချိန် "
+            f"{a:.0f} စက္ကန့် က နေ {b:.0f} စက္ကန့် အထိ အပိုင်း ဖြစ်တယ်။ "
+            f"အဲဒီ အပိုင်း တစ်ခုလုံးကို {a:.0f} က နေ {b:.0f} အထိ ကွက်လပ် မရှိအောင် "
+            "အစဉ်လိုက် ဖုံးပါ - အလယ်မှာ ၂၀ စက္ကန့် ထက် ပို ကျော်သွားတာ မရှိရဘူး။ "
+            "Segment တစ်ခုစီ က ၈-၂၀ စက္ကန့် စာ ဖြစ်ပြီး စာသား အရှည်က သူ့ ကြာချိန် × "
+            f"{NARRATION_CHARS_PER_SEC:.0f} လုံး ခန့် ဖြစ်ရမယ် (ဥပမာ ၁၅ စက္ကန့် segment ဆို "
+            "မြန်မာ စာလုံး ၁၆၀ ခန့်)။ နည်းနည်း ပဲ ရေးပြီး ကျော်သွားတာ လုံးဝ မလုပ်ပါနဲ့ - "
+            "ဇာတ်ကွက် တိုင်းကို အသေးစိတ် ပြောပါ။")
+    return body + coverage + base_tail + "\n\nTranscript:\n" + transcript
 
 
 def validate_segments(segments, mode_key):
