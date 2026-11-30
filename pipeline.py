@@ -245,6 +245,82 @@ def _timed_text(segs):
     return "\n".join(f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in segs)
 
 
+def _overlap(a0, a1, b0, b1):
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def _script_dubbing(transcript_segments, mode_key, keys, progress_cb=None):
+    """Dubbing/Smart Dubbing အတွက်: မူရင်း စာကြောင်း တစ်ကြောင်းစီ ကို segment
+    တစ်ခုစီ အတိအကျ ပြန်တယ်။ Batch (25 ကြောင်း) လိုက် Gemini ပို့ပြီး
+    အရေအတွက် တူရင် အချိန် ကို မူရင်း ကြောင်း ကနေ အတိအကျ ကူးတယ် (timing
+    တိတိကျကျ)။ ကျန်သွားတဲ့ ကြောင်း မှန်သမျှ fill call နဲ့ ပြန် ဖြည့်တယ်။"""
+    batches = [transcript_segments[i:i + 25]
+               for i in range(0, len(transcript_segments), 25)]
+    out, missing = [], []
+    for bi, batch in enumerate(batches):
+        if progress_cb:
+            progress_cb(bi, len(batches))
+        prompt = modes_mod.build_gemini_prompt(mode_key, _timed_text(batch))
+        segs = _script_call(prompt, keys)
+        if len(segs) == len(batch):
+            for src, s in zip(batch, segs):
+                s["start"], s["end"] = src["start"], src["end"]
+                out.append(s)
+        else:
+            covered = set()
+            for s in segs:
+                best, bov = None, 0.0
+                for li, src in enumerate(batch):
+                    ov = _overlap(float(s.get("start", 0)), float(s.get("end", 0)),
+                                  src["start"], src["end"])
+                    if ov > bov:
+                        best, bov = li, ov
+                if best is not None and bov > 0:
+                    s["start"], s["end"] = batch[best]["start"], batch[best]["end"]
+                    covered.add(best)
+                    out.append(s)
+            for li, src in enumerate(batch):
+                if li not in covered:
+                    missing.append(src)
+    # --- fill: ကျန်တဲ့ ကြောင်း တွေ ကို 10 ကြောင်း စီ ပြန် တောင်းတယ် ---
+    still = []
+    for i in range(0, len(missing), 10):
+        fb = missing[i:i + 10]
+        prompt = modes_mod.build_gemini_prompt(mode_key, _timed_text(fb))
+        try:
+            segs = _script_call(prompt, keys)
+        except Exception:
+            still.extend(fb)
+            continue
+        if len(segs) == len(fb):
+            for src, s in zip(fb, segs):
+                s["start"], s["end"] = src["start"], src["end"]
+                out.append(s)
+        else:
+            used = set()
+            for src in fb:
+                hit = None
+                for si, s in enumerate(segs):
+                    if si in used:
+                        continue
+                    if _overlap(float(s.get("start", 0)), float(s.get("end", 0)),
+                                src["start"], src["end"]) > 0:
+                        hit = si
+                        break
+                if hit is not None:
+                    used.add(hit)
+                    segs[hit]["start"], segs[hit]["end"] = src["start"], src["end"]
+                    out.append(segs[hit])
+                else:
+                    still.append(src)
+    if progress_cb:
+        progress_cb(len(batches), len(batches))
+    info = (f"Dialogue coverage: {len(transcript_segments) - len(still)}/"
+            f"{len(transcript_segments)} ကြောင်း"
+            + (f" - {len(still)} ကြောင်း မရသေးပါ ⚠️" if still else " (အပြည့် ✅)"))
+    return out, info
+
+
 def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
     """Timed transcript + mode prompt -> Myanmar segments (validated).
     v16: အချိန် window (200s) အလိုက် ခွဲပို့ပြီး coverage စည်းကမ်း အပြည့် ပါတယ်။
@@ -258,6 +334,21 @@ def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
     if not transcript_segments:
         raise RuntimeError("transcript အလွတ် - Whisper က စကား မဖမ်းမိပါ")
     narration_mode = mode_key in ("real_recap", "full_story", "narration_dubbing")
+
+    # --- Dubbing modes: စာကြောင်း တစ်ကြောင်းစီ အတိအကျ engine ---
+    if mode_key in ("dubbing", "smart_dubbing"):
+        all_segs, info = _script_dubbing(
+            transcript_segments, mode_key, keys, progress_cb)
+        all_segs.sort(key=lambda s: float(s.get("start", 0)))
+        for s in all_segs:
+            s.setdefault("type", "dialogue")
+            s.setdefault("speaker", None)
+            s.setdefault("gender", None)
+            s["voice_id"] = modes_mod.assign_voice_id(s, mode_key)
+        errors, warnings = modes_mod.validate_segments(all_segs, mode_key)
+        if errors:
+            raise RuntimeError("Segments စစ်ဆေးမှု မအောင်: " + "; ".join(errors))
+        return all_segs, [info] + warnings
 
     # --- time windows (~200s each) ---
     windows = []
@@ -311,6 +402,24 @@ def step_script(transcript_segments, mode_key, keys=None, progress_cb=None):
                 continue
             prompt = modes_mod.build_gemini_prompt(
                 mode_key, _timed_text(wsegs), window=(ga, gb))
+            try:
+                all_segs.extend(_script_call(prompt, keys))
+            except Exception:
+                pass
+
+    # --- line safety net (narration modes): segment တစ်ခုနဲ့မှ မထပ်တဲ့
+    # မူရင်း စာကြောင်း တွေ ကို 10 ကြောင်း စီ ပြန် ဖြည့်တယ် ---
+    if narration_mode and all_segs:
+        uncovered = []
+        for ln in transcript_segments:
+            if not any(_overlap(ln["start"], ln["end"],
+                                float(s.get("start", 0)), float(s.get("end", 0))) > 0.3
+                       for s in all_segs):
+                uncovered.append(ln)
+        for i in range(0, len(uncovered), 10):
+            fb = uncovered[i:i + 10]
+            prompt = modes_mod.build_gemini_prompt(
+                mode_key, _timed_text(fb), window=(fb[0]["start"], fb[-1]["end"]))
             try:
                 all_segs.extend(_script_call(prompt, keys))
             except Exception:
