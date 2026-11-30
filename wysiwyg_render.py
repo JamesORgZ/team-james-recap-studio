@@ -39,10 +39,10 @@ def _font_for(text):
 
 
 def probe_dims(path):
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                          "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
-                         capture_output=True, text=True)
     try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                              "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
+                             capture_output=True, text=True)
         w, h = out.stdout.strip().split(",")
         return int(w), int(h)
     except Exception:

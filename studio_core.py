@@ -159,10 +159,10 @@ def frame_preview(source, t, out_path, ratio="9:16", zoom=120, flip=False,
 
 
 def probe_duration(source):
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "csv=p=0", source], capture_output=True, text=True)
     try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", source], capture_output=True, text=True)
         return float(out.stdout.strip())
     except Exception:
         return 0.0

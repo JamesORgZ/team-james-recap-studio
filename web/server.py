@@ -209,6 +209,11 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = 7861
+    try:
+        import tools_bootstrap
+        tools_bootstrap.ensure_tools()
+    except Exception as e:
+        print(f"[tools] bootstrap skipped: {e}")
     print(f"Team James Recap Studio (Web Editor): http://127.0.0.1:{port}")
     try:
         import webbrowser

@@ -74,7 +74,7 @@ def step_download(source, work_dir):
             shutil.copyfile(source, dest)
         return dest
     out_tmpl = os.path.join(work_dir, "source.%(ext)s")
-    cmd = ["yt-dlp", "-f", "bv*+ba/b", "--merge-output-format", "mp4",
+    cmd = [sys.executable, "-m", "yt_dlp", "-f", "bv*+ba/b", "--merge-output-format", "mp4",
            "-o", out_tmpl, source]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
