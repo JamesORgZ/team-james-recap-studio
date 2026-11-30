@@ -243,9 +243,5 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"[tools] bootstrap skipped: {e}")
     print(f"Team James Recap Studio (Web Editor): http://127.0.0.1:{port}")
-    try:
-        import webbrowser
-        webbrowser.open(f"http://127.0.0.1:{port}")
-    except Exception:
-        pass
+    # browser ကို bat ကပဲ ဖွင့်တယ် (server ကပါ ဖွင့်ရင် tab ၂ ခု ပွင့်လို့)
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
